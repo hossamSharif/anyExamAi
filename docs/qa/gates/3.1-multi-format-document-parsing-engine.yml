@@ -1,0 +1,85 @@
+# Quality Gate Decision for Story 3.1: Multi-Format Document Parsing Engine
+
+schema: 1
+story: "3.1"
+story_title: "Multi-Format Document Parsing Engine"
+gate: CONCERNS
+status_reason: "Strong PDF/DOCX implementation with comprehensive tests, but OCR capability missing and integration testing gaps exist"
+reviewer: "Quinn (Test Architect)"
+updated: "2025-01-21T15:30:00Z"
+
+# Always present but only active when WAIVED
+waiver: { active: false }
+
+# Issues identified during review
+top_issues:
+  - id: "AC-001"
+    severity: high
+    finding: "AC 3 (OCR capability) completely missing - core functionality not implemented"
+    suggested_action: "Implement OCR using Tesseract.js or cloud OCR service for image processing"
+  - id: "TEST-001"
+    severity: medium
+    finding: "Missing integration tests for database storage and API endpoints"
+    suggested_action: "Add integration tests for document parsing procedures and storage workflow"
+  - id: "TEST-002"
+    severity: medium
+    finding: "No E2E tests for complete document upload and parsing workflow"
+    suggested_action: "Add E2E tests covering full user workflow from upload to content generation"
+
+# Risk summary
+risk_summary:
+  totals: { critical: 0, high: 1, medium: 2, low: 0 }
+  highest: high
+  recommendations:
+    must_fix: 
+      - "Implement OCR capability to meet AC 3 requirements"
+    monitor:
+      - "Integration test coverage for database operations"
+      - "End-to-end workflow testing"
+
+# Quality metrics and evidence
+quality_score: 70  # 100 - (20*0 FAILS) - (10*3 CONCERNS) = 70
+expires: "2025-02-04T15:30:00Z"
+
+evidence:
+  tests_reviewed: 52
+  risks_identified: 3
+  trace:
+    ac_covered: [1, 2, 4]  # PDF parsing, DOCX processing, validation
+    ac_gaps: [3, 5, 6]     # OCR missing, partial error handling, partial storage
+
+# Non-functional requirements validation
+nfr_validation:
+  security:
+    status: PASS
+    notes: "Proper input validation, file size limits, no security vulnerabilities identified"
+  performance:
+    status: PASS
+    notes: "Efficient parsing libraries, processing time tracking, chunk processing infrastructure added"
+  reliability:
+    status: CONCERNS
+    notes: "Enhanced error handling added, but missing integration with failure recovery systems"
+  maintainability:
+    status: PASS
+    notes: "Excellent code structure, comprehensive TypeScript typing, well-documented interfaces"
+
+# Recommendations for improvement
+recommendations:
+  immediate:  # Must fix before production
+    - action: "Implement OCR processing capability for images"
+      refs: ["Task 3 in story file", "AC 3 requirements"]
+    - action: "Add integration tests for database storage operations"
+      refs: ["src/lib/services/document-parsing.ts", "AC 6 requirements"]
+  future:  # Can be addressed later
+    - action: "Implement streaming for very large document processing"
+      refs: ["src/lib/services/document-parsing.ts"]
+    - action: "Add comprehensive E2E test coverage"
+      refs: ["Complete upload-to-content-generation workflow"]
+    - action: "Extend unsupported format detection beyond basic patterns"
+      refs: ["src/lib/services/document-parsing.ts error handling"]
+
+# Audit trail
+history:
+  - at: "2025-01-21T15:30:00Z"
+    gate: CONCERNS
+    note: "Initial QA review - excellent foundation but OCR missing and test gaps exist"

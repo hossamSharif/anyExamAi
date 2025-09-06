@@ -14,86 +14,138 @@ datasource db {
 
 // Users table with Supabase Auth integration
 model users {
-  id          String   @id @default(cuid())
-  auth_id     String   @unique @db.Uuid
-  email       String   @unique
-  full_name   String?
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
+  id                String   @id @default(cuid())
+  auth_id           String   @unique @db.Uuid
+  email             String   @unique
+  name              String?
+  subscription_tier String   @default("free") // free, premium
+  last_active       DateTime @default(now())
+  created_at        DateTime @default(now())
+  updated_at        DateTime @updatedAt
 
   // Relations
-  documents     documents[]
-  exam_attempts exam_attempts[]
+  documents        documents[]
+  exams            exams[]
+  exam_attempts    exam_attempts[]
+  question_feedback question_feedback[]
   
   @@map("users")
 }
 
 // Documents table for uploaded materials
 model documents {
-  id           String   @id @default(cuid())
-  user_id      String
-  title        String
-  file_name    String
-  file_path    String
-  file_size    Int
-  mime_type    String
-  uploaded_at  DateTime @default(now())
-  processed_at DateTime?
-  status       String   @default("pending") // pending, processing, processed, error
+  id                        String   @id @default(cuid())
+  user_id                   String
+  filename                  String
+  file_type                 String
+  processing_status         String   @default("pending") // pending, processing, completed, error
+  storage_path              String
+  file_size_mb              Float
+  content_chunks            Int      @default(0)
+  processing_started_at     DateTime?
+  processing_completed_at   DateTime?
+  error_message            String?
+  created_at               DateTime @default(now())
+
+  // Real-time progress tracking fields (Story 3.3)
+  processing_stage          String?  // PARSING, EMBEDDING, ANALYSIS, COMPLETED
+  stage_progress_percent    Int      @default(0)
+  estimated_completion_time DateTime?
+  processing_errors         String[] @default([])
+  cancellation_requested    Boolean  @default(false)
+  last_heartbeat            DateTime @default(now())
 
   // Relations
-  user   users           @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  chunks content_chunks[]
+  user          users              @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  chunks        content_chunks[]
+  stages        processing_stages[]
   
   @@map("documents")
 }
 
 // Curated content table for educational materials
 model curated_content {
-  id          String   @id @default(cuid())
-  title       String
-  description String?
-  content_url String?
-  source      String
-  subject     String
-  level       String   // beginner, intermediate, advanced
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
+  id                         String   @id @default(cuid())
+  subject                    String
+  topic                      String
+  title                      String
+  content_text               String   @db.Text
+  source_attribution         String
+  difficulty_level           String   // beginner, intermediate, advanced
+  embedding                  Unsupported("vector(1536)")? // pgvector embedding
+  chunk_index                Int
+  
+  // Validation fields
+  validation_status          String   @default("PENDING") // PENDING, VALIDATED, REJECTED
+  quality_score              Float?
+  last_validated             DateTime?
+  source_verification_status String   @default("PENDING") // VERIFIED, PENDING, FAILED
+  validation_details         String?  @db.Text
+  
+  created_at                 DateTime @default(now())
+  last_updated               DateTime @updatedAt
 
   // Relations
-  chunks content_chunks[]
+  chunks      content_chunks[]
+  validations content_validations[]
   
+  @@index([embedding], map: "curated_content_embedding_idx")
+  @@index([subject, topic])
+  @@index([validation_status])
+  @@index([source_verification_status])
   @@map("curated_content")
 }
 
 // Content chunks table with pgvector embeddings
 model content_chunks {
   id                 String   @id @default(cuid())
+  source_type        String   // document, curated_content
   document_id        String?
   curated_content_id String?
-  chunk_text         String   @db.Text
+  content_text       String   @db.Text
   embedding          Unsupported("vector(1536)")? // pgvector embedding
-  chunk_index        Int
+  chunk_order        Int
+  token_count        Int
   created_at         DateTime @default(now())
 
+  // Story 3.4 - Content Analysis & Embedding Generation fields
+  quality_score       Float?
+  chunk_metadata      Json     @default("{}")
+  deduplication_hash  String?  @db.VarChar(64)
+  processing_time_ms  Int?
+  batch_id           String?
+
   // Relations
-  document        documents?       @relation(fields: [document_id], references: [id], onDelete: Cascade)
-  curated_content curated_content? @relation(fields: [curated_content_id], references: [id], onDelete: Cascade)
+  document        documents?                  @relation(fields: [document_id], references: [id], onDelete: Cascade)
+  curated_content curated_content?            @relation(fields: [curated_content_id], references: [id], onDelete: Cascade)
+  questions       exam_questions[]
+  quality_metrics content_quality_metrics?
   
+  @@index([embedding], map: "content_chunks_embedding_idx")
+  @@index([source_type])
+  @@index([document_id])
+  @@index([curated_content_id])
+  @@index([quality_score])
+  @@index([deduplication_hash])
+  @@index([batch_id])
   @@map("content_chunks")
 }
 
 // Exams table
 model exams {
-  id          String   @id @default(cuid())
-  title       String
-  description String?
-  difficulty  String   // easy, medium, hard
-  time_limit  Int?     // in minutes
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
+  id                          String   @id @default(cuid())
+  user_id                     String
+  title                       String
+  content_source              String   // document, curated_content
+  question_count              Int
+  estimated_duration_minutes  Int
+  generation_prompt          String?  @db.Text
+  source_content_ids         Json
+  is_active                  Boolean  @default(true)
+  created_at                 DateTime @default(now())
 
   // Relations
+  user          users             @relation(fields: [user_id], references: [id], onDelete: Cascade)
   questions     exam_questions[]
   exam_attempts exam_attempts[]
   
@@ -102,44 +154,63 @@ model exams {
 
 // Questions table
 model exam_questions {
-  id             String   @id @default(cuid())
-  exam_id        String
-  question_text  String   @db.Text
-  question_type  String   // multiple_choice, true_false, short_answer, essay
-  options        Json?    // For multiple choice questions
-  correct_answer String   @db.Text
-  points         Int      @default(1)
-  order_index    Int
-  created_at     DateTime @default(now())
+  id                    String   @id @default(cuid())
+  exam_id               String
+  question_text         String   @db.Text
+  question_type         String   // multiple_choice, true_false, short_answer, essay
+  correct_answer        String   @db.Text
+  multiple_choice_options Json?  // For multiple choice questions
+  explanation           String?  @db.Text
+  difficulty_level      String   // easy, medium, hard
+  source_chunk_id       String?
+  points_possible       Int      @default(1)
+  order_index           Int
+  
+  // Quality tracking fields
+  confidence_score      Float?
+  quality_flags         String[] @default([])
+  feedback_count        Int      @default(0)
+  last_quality_check    DateTime?
+  
+  created_at           DateTime @default(now())
 
   // Relations
   exam             exams               @relation(fields: [exam_id], references: [id], onDelete: Cascade)
-  question_answers question_answers[]
+  source_chunk     content_chunks?     @relation(fields: [source_chunk_id], references: [id])
+  student_answers  student_answers[]
+  feedback         question_feedback[]
+  duplicate_as_1   duplicate_questions[] @relation("DuplicateQuestion1")
+  duplicate_as_2   duplicate_questions[] @relation("DuplicateQuestion2")
   
+  @@index([confidence_score])
+  @@index([feedback_count])
   @@map("exam_questions")
 }
 
 // Exam attempts table
 model exam_attempts {
-  id          String   @id @default(cuid())
-  user_id     String
-  exam_id     String
-  started_at  DateTime @default(now())
-  completed_at DateTime?
-  score       Float?
-  max_score   Float?
-  status      String   @default("in_progress") // in_progress, completed, abandoned
+  id                     String   @id @default(cuid())
+  user_id                String
+  exam_id                String
+  status                 String   @default("in_progress") // in_progress, completed, abandoned
+  score_percentage       Float?
+  points_earned          Float?
+  points_possible        Float?
+  time_spent_minutes     Int?
+  started_at             DateTime @default(now())
+  completed_at           DateTime?
 
   // Relations
-  user             users              @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  exam             exams              @relation(fields: [exam_id], references: [id], onDelete: Cascade)
-  question_answers question_answers[]
+  user            users            @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  exam            exams            @relation(fields: [exam_id], references: [id], onDelete: Cascade)
+  student_answers student_answers[]
   
+  @@unique([user_id, exam_id, started_at])
   @@map("exam_attempts")
 }
 
-// Question answers table
-model question_answers {
+// Student answers table for response storage
+model student_answers {
   id               String   @id @default(cuid())
   exam_attempt_id  String
   question_id      String
@@ -153,5 +224,197 @@ model question_answers {
   question     exam_questions @relation(fields: [question_id], references: [id], onDelete: Cascade)
   
   @@unique([exam_attempt_id, question_id])
-  @@map("question_answers")
+  @@map("student_answers")
+}
+
+// Content validation table for tracking validation history
+model content_validations {
+  id              String   @id @default(cuid())
+  content_id      String
+  validation_type String   // ACCURACY, COMPLETENESS, ATTRIBUTION
+  status          String   // PASS, FAIL, PENDING
+  details         String   @db.Text
+  validator_id    String?  // Who performed the validation
+  created_at      DateTime @default(now())
+  updated_at      DateTime @updatedAt
+
+  // Relations
+  curated_content curated_content @relation(fields: [content_id], references: [id], onDelete: Cascade)
+  
+  @@index([content_id])
+  @@index([validation_type])
+  @@index([status])
+  @@map("content_validations")
+}
+
+// Question feedback table for quality reporting
+model question_feedback {
+  id            String   @id @default(cuid())
+  question_id   String
+  user_id       String
+  feedback_type String   // ACCURACY, CLARITY, DIFFICULTY, RELEVANCE
+  description   String   @db.Text
+  status        String   @default("PENDING") // PENDING, REVIEWED, RESOLVED
+  severity      String   @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+  resolved_at   DateTime?
+  resolver_id   String?
+
+  // Relations
+  question exam_questions @relation(fields: [question_id], references: [id], onDelete: Cascade)
+  user     users          @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  
+  @@index([question_id])
+  @@index([user_id])
+  @@index([feedback_type])
+  @@index([status])
+  @@index([severity])
+  @@map("question_feedback")
+}
+
+// Duplicate questions table for tracking identified duplicates
+model duplicate_questions {
+  id                    String   @id @default(cuid())
+  question_id_1         String
+  question_id_2         String
+  similarity_score      Float
+  detection_method      String   // VECTOR_SIMILARITY, MANUAL, AUTOMATED
+  status                String   @default("PENDING") // PENDING, CONFIRMED, DISMISSED
+  reviewed_by           String?
+  created_at            DateTime @default(now())
+  updated_at            DateTime @updatedAt
+  resolved_at           DateTime?
+
+  // Relations
+  question_1 exam_questions @relation("DuplicateQuestion1", fields: [question_id_1], references: [id], onDelete: Cascade)
+  question_2 exam_questions @relation("DuplicateQuestion2", fields: [question_id_2], references: [id], onDelete: Cascade)
+  
+  @@unique([question_id_1, question_id_2])
+  @@index([similarity_score])
+  @@index([status])
+  @@map("duplicate_questions")
+}
+
+// Processing stages table for detailed stage tracking (Story 3.3)
+model processing_stages {
+  id                        String   @id @default(cuid())
+  document_id              String
+  stage_name               String   // PARSING, EMBEDDING, ANALYSIS
+  stage_order              Int
+  progress_percent         Int      @default(0)
+  started_at               DateTime @default(now())
+  completed_at             DateTime?
+  error_message            String?
+  stage_metadata           Json     @default("{}")
+  estimated_duration_seconds Int    @default(0)
+  
+  // Relations
+  document documents @relation(fields: [document_id], references: [id], onDelete: Cascade)
+  
+  @@unique([document_id, stage_name])
+  @@index([document_id])
+  @@index([stage_name])
+  @@index([stage_order])
+  @@map("processing_stages")
+}
+
+// Processing history table for analytics (Story 3.3)
+model processing_history {
+  id                     String   @id @default(cuid())
+  user_id               String
+  document_id           String
+  total_processing_time_ms Int
+  error_occurrences     Int      @default(0)
+  completion_status     String   // COMPLETED, FAILED, CANCELLED
+  created_at            DateTime @default(now())
+  completed_at          DateTime?
+  
+  @@index([user_id])
+  @@index([completion_status])
+  @@index([created_at])
+  @@map("processing_history")
+}
+
+// Processing errors table for error tracking and analytics (Story 3.3)
+model processing_errors {
+  id                String   @id @default(cuid())
+  document_id       String
+  user_id          String
+  stage_name       String   // PARSING, EMBEDDING, ANALYSIS
+  error_code       String   // FILE_TOO_LARGE, PARSING_FAILED, etc.
+  error_message    String   @db.Text
+  error_context    Json     @default("{}")
+  occurrence_count Int      @default(1)
+  first_occurred   DateTime @default(now())
+  last_occurred    DateTime @default(now())
+  severity         String   @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  is_retryable     Boolean  @default(true)
+  resolved_at      DateTime?
+  
+  @@unique([document_id, stage_name, error_code])
+  @@index([error_code])
+  @@index([stage_name])
+  @@index([severity])
+  @@index([last_occurred])
+  @@index([user_id])
+  @@map("processing_errors")
+}
+
+// Progress persistence cache for browser refresh and session recovery
+model processing_progress_cache {
+  id                  String   @id @default(cuid())
+  document_id         String   @unique
+  user_id            String
+  progress_data      Json     // Serialized ProcessingProgress
+  session_id         String?
+  browser_fingerprint String?
+  created_at         DateTime @default(now())
+  last_updated       DateTime @updatedAt
+  
+  @@index([user_id])
+  @@index([last_updated])
+  @@map("processing_progress_cache")
+}
+
+// Story 3.4 - Embedding batches table for OpenAI API batch processing
+model embedding_batches {
+  id                 String   @id @default(cuid())
+  batch_id           String   @unique
+  chunk_ids          String[] // Array of chunk IDs
+  embedding_model    String   @db.VarChar(100)
+  api_cost_cents     Int      @default(0)
+  processing_time_ms Int      @default(0)
+  status             String   @default("PENDING") // PENDING, PROCESSING, COMPLETED, FAILED
+  created_at         DateTime @default(now())
+  completed_at       DateTime?
+  error_message      String?  @db.Text
+  retry_count        Int      @default(0)
+  
+  @@index([batch_id])
+  @@index([status])
+  @@index([created_at])
+  @@map("embedding_batches")
+}
+
+// Story 3.4 - Content quality metrics table for quality assessment
+model content_quality_metrics {
+  id                  String   @id @default(cuid())
+  chunk_id           String   @unique
+  text_length        Int
+  information_density Float
+  content_type       String   // HEADER, BODY, METADATA, NOISE
+  quality_score      Float
+  filter_reasons     String[] @default([])
+  coherence_score    Float?
+  educational_value  Float?
+  created_at         DateTime @default(now())
+  
+  // Relations
+  content_chunk content_chunks @relation(fields: [chunk_id], references: [id], onDelete: Cascade)
+  
+  @@index([chunk_id])
+  @@index([content_type])
+  @@index([quality_score])
+  @@map("content_quality_metrics")
 }

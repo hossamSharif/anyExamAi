@@ -1,0 +1,72 @@
+# Quality Gate Decision - Story 3.3
+schema: 1
+story: "3.3"
+story_title: "Real-Time Processing Progress & Status Updates"
+gate: CONCERNS
+status_reason: "Sophisticated implementation with critical security vulnerabilities and database schema inconsistencies that must be addressed before production."
+reviewer: "Quinn (Test Architect)"
+updated: "2025-09-06T00:00:00Z"
+
+waiver: { active: false }
+
+top_issues:
+  - id: "SEC-001"
+    severity: high
+    finding: "RealTimeProgressService allows unauthorized users to subscribe to any document's progress updates without ownership verification"
+    suggested_action: "Implement server-side authorization checks and RLS policies before channel subscription"
+    suggested_owner: "dev"
+  - id: "DB-001"
+    severity: high  
+    finding: "Missing processing_stages table definition in Prisma schema despite raw SQL queries referencing it"
+    suggested_action: "Define processing_stages table schema in schema.prisma to match SQL usage"
+    suggested_owner: "dev"
+  - id: "TEST-001"
+    severity: medium
+    finding: "Missing integration tests for real-time WebSocket connections and Supabase Realtime subscriptions"
+    suggested_action: "Add comprehensive integration test coverage for real-time components"
+    suggested_owner: "dev"
+  - id: "PERF-001" 
+    severity: medium
+    finding: "ProcessingProgress.tsx polls every 2 seconds creating unnecessary database load"
+    suggested_action: "Replace polling with proper tRPC subscription implementation"
+    suggested_owner: "dev"
+
+quality_score: 60
+expires: "2025-09-20T00:00:00Z"
+
+evidence:
+  tests_reviewed: 113
+  risks_identified: 4
+  trace:
+    ac_covered: [1, 3, 4, 5, 6]
+    ac_gaps: [2]
+
+nfr_validation:
+  security:
+    status: FAIL
+    notes: "Critical authorization bypass in real-time channels allows unauthorized document access"
+  performance: 
+    status: CONCERNS
+    notes: "Polling implementation and lack of proper indexing may cause scaling issues"
+  reliability:
+    status: PASS
+    notes: "Robust error handling, reconnection logic, and cancellation mechanisms implemented"
+  maintainability:
+    status: PASS
+    notes: "Well-structured code with clear separation of concerns and comprehensive TypeScript typing"
+
+recommendations:
+  immediate:
+    - action: "Add user authorization checks to RealTimeProgressService.subscribeToDocument()"
+      refs: ["src/lib/services/processing/real-time-progress.ts:30-44"]
+    - action: "Define processing_stages table in Prisma schema.prisma"
+      refs: ["prisma/schema.prisma"]
+    - action: "Fix database import inconsistency (already completed in review)"
+      refs: ["src/lib/services/processing/progress-tracker.ts:175-204"]
+  future:
+    - action: "Replace polling with proper tRPC subscriptions in ProcessingProgress component"
+      refs: ["src/components/upload/ProcessingProgress.tsx:48"]
+    - action: "Add comprehensive integration tests for real-time features"
+      refs: ["tests/integration/real-time-progress/"]
+    - action: "Implement rate limiting on progress update broadcasts"
+      refs: ["src/lib/services/processing/real-time-progress.ts:107-122"]
